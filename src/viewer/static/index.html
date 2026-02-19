@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>BurpProxy Viewer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Consolas', monospace; background: #1e1e1e; color: #d4d4d4; height: 100vh; display: flex; flex-direction: column; }
+
+  /* 상단 툴바 */
+  #toolbar {
+    background: #2d2d2d;
+    border-bottom: 1px solid #444;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  #toolbar h1 { font-size: 14px; color: #e8a838; font-weight: bold; white-space: nowrap; }
+  #toolbar input {
+    flex: 1; background: #1e1e1e; border: 1px solid #555; color: #d4d4d4;
+    padding: 4px 8px; border-radius: 3px; font-size: 12px; font-family: monospace;
+  }
+  #toolbar button {
+    background: #0e639c; color: #fff; border: none; padding: 4px 10px;
+    border-radius: 3px; cursor: pointer; font-size: 12px; white-space: nowrap;
+  }
+  #toolbar button:hover { background: #1177bb; }
+  #toolbar button:disabled { background: #3a3a3a; color: #666; cursor: default; }
+  #btn-delete { background: #8b1a1a; }
+  #btn-delete:hover:not(:disabled) { background: #a82020; }
+  #btn-select-all { background: #3a3a3a; }
+  #btn-select-all:hover { background: #4a4a4a; }
+  #count { font-size: 11px; color: #888; white-space: nowrap; }
+
+  /* 메인 레이아웃 */
+  #main { display: flex; flex: 1; overflow: hidden; }
+
+  /* 좌측 패킷 목록 */
+  #packet-list {
+    width: 440px; flex-shrink: 0;
+    border-right: 1px solid #444;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  #list-header {
+    background: #252526;
+    border-bottom: 1px solid #444;
+    padding: 4px 0;
+    display: grid;
+    grid-template-columns: 28px 44px 52px 60px 1fr 58px;
+    font-size: 11px; color: #888; font-weight: bold;
+  }
+  #list-header span { padding: 2px 4px; }
+  #list-body { overflow-y: auto; flex: 1; }
+  .packet-row {
+    display: grid;
+    grid-template-columns: 28px 44px 52px 60px 1fr 58px;
+    font-size: 11px; cursor: pointer; border-bottom: 1px solid #2a2a2a;
+    transition: background 0.1s;
+  }
+  .packet-row:hover { background: #2a2d2e; }
+  .packet-row.viewing { background: #094771; }
+  .packet-row.checked { background: #1a2e1a; }
+  .packet-row.viewing.checked { background: #0d4a3a; }
+  .packet-row span { padding: 4px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .packet-row .chk-cell {
+    display: flex; align-items: center; justify-content: center; padding: 2px;
+  }
+  .packet-row input[type=checkbox] {
+    width: 13px; height: 13px; cursor: pointer; accent-color: #4ec9b0;
+  }
+  #list-header .hdr-chk {
+    display: flex; align-items: center; justify-content: center;
+  }
+  #list-header input[type=checkbox] {
+    width: 13px; height: 13px; cursor: pointer; accent-color: #4ec9b0;
+  }
+  .method-GET    { color: #4ec9b0; }
+  .method-POST   { color: #dcdcaa; }
+  .method-PUT    { color: #ce9178; }
+  .method-DELETE { color: #f44747; }
+  .status-2 { color: #4ec9b0; }
+  .status-3 { color: #dcdcaa; }
+  .status-4 { color: #f44747; }
+  .status-5 { color: #f44747; }
+
+  /* 우측 상세 패널 */
+  #detail-panel {
+    flex: 1; display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* 탭 바 */
+  #tabs {
+    background: #252526;
+    border-bottom: 1px solid #444;
+    display: flex; flex-shrink: 0;
+  }
+  .tab {
+    padding: 6px 16px; font-size: 12px; cursor: pointer; color: #888;
+    border-right: 1px solid #333;
+  }
+  .tab.active { color: #d4d4d4; border-bottom: 2px solid #0e639c; background: #1e1e1e; }
+  .tab:hover { color: #d4d4d4; }
+
+  /* 탭 내용 */
+  #tab-content { flex: 1; overflow: hidden; display: flex; }
+  .tab-pane { display: none; flex: 1; overflow: auto; padding: 12px; }
+  .tab-pane.active { display: flex; gap: 12px; }
+
+  /* 요청/응답 패널 */
+  .pane-box {
+    flex: 1; display: flex; flex-direction: column;
+    background: #252526; border: 1px solid #3c3c3c; border-radius: 4px; overflow: hidden;
+  }
+  .pane-title {
+    background: #2d2d2d; padding: 5px 10px; font-size: 11px;
+    color: #888; border-bottom: 1px solid #3c3c3c; flex-shrink: 0;
+  }
+  .pane-content { flex: 1; overflow: auto; padding: 10px; font-size: 12px; line-height: 1.6; }
+
+  /* 헤더 테이블 */
+  .header-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .header-table td { padding: 2px 8px; vertical-align: top; }
+  .header-table td:first-child { color: #9cdcfe; white-space: nowrap; width: 200px; }
+  .header-table td:last-child  { color: #ce9178; word-break: break-all; }
+  .header-table tr:hover { background: #2a2a2a; }
+
+  /* 바디 */
+  .body-raw {
+    background: #1e1e1e; border: 1px solid #3c3c3c; border-radius: 3px;
+    padding: 10px; font-size: 11px; white-space: pre-wrap; word-break: break-all;
+    color: #d4d4d4; max-height: 400px; overflow: auto; margin-top: 8px;
+  }
+
+  /* URL 표시 */
+  .url-bar {
+    background: #1e1e1e; border: 1px solid #3c3c3c; border-radius: 3px;
+    padding: 6px 10px; font-size: 11px; color: #4fc1ff;
+    word-break: break-all; margin-bottom: 8px;
+  }
+
+  /* 상태 배지 */
+  .status-badge {
+    display: inline-block; padding: 1px 8px; border-radius: 10px;
+    font-size: 11px; font-weight: bold;
+  }
+  .status-badge.s2 { background: #1a3a2a; color: #4ec9b0; }
+  .status-badge.s3 { background: #3a3a1a; color: #dcdcaa; }
+  .status-badge.s4 { background: #3a1a1a; color: #f44747; }
+  .status-badge.s5 { background: #3a1a1a; color: #f44747; }
+
+  /* empty state */
+  #empty-state {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    color: #555; font-size: 13px;
+  }
+
+  /* JSON 포맷 */
+  .json-key   { color: #9cdcfe; }
+  .json-str   { color: #ce9178; }
+  .json-num   { color: #b5cea8; }
+  .json-bool  { color: #569cd6; }
+  .json-null  { color: #569cd6; }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: #1e1e1e; }
+  ::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <h1>BurpProxy Viewer</h1>
+  <input type="text" id="search" placeholder="URL / Method / 상태코드 필터..." oninput="filterPackets()">
+  <button id="btn-select-all" onclick="toggleSelectAll()">전체 선택</button>
+  <button onclick="loadPackets()">새로고침</button>
+  <button id="btn-delete" onclick="deleteSelected()" disabled>삭제</button>
+  <span id="count"></span>
+</div>
+
+<div id="main">
+  <!-- 좌측 목록 -->
+  <div id="packet-list">
+    <div id="list-header">
+      <span class="hdr-chk">
+        <input type="checkbox" id="chk-all" onchange="onHeaderCheckChange()" title="전체 선택/해제">
+      </span>
+      <span>#</span>
+      <span>Method</span>
+      <span>Status</span>
+      <span>URL</span>
+      <span>Size</span>
+    </div>
+    <div id="list-body"></div>
+  </div>
+
+  <!-- 우측 상세 -->
+  <div id="detail-panel">
+    <div id="empty-state">패킷을 선택하세요</div>
+
+    <div id="detail-content" style="display:none; flex:1; flex-direction:column; overflow:hidden;">
+      <div id="tabs">
+        <div class="tab active" onclick="switchTab('pretty')">Pretty</div>
+        <div class="tab" onclick="switchTab('raw-req')">Raw Request</div>
+        <div class="tab" onclick="switchTab('raw-res')">Raw Response</div>
+      </div>
+      <div id="tab-content">
+        <!-- Pretty 탭 -->
+        <div class="tab-pane active" id="tab-pretty">
+          <div class="pane-box">
+            <div class="pane-title">REQUEST</div>
+            <div class="pane-content" id="req-pretty"></div>
+          </div>
+          <div class="pane-box">
+            <div class="pane-title">RESPONSE</div>
+            <div class="pane-content" id="res-pretty"></div>
+          </div>
+        </div>
+        <!-- Raw Request 탭 -->
+        <div class="tab-pane" id="tab-raw-req" style="display:none;">
+          <div class="pane-box">
+            <div class="pane-title">RAW REQUEST</div>
+            <div class="pane-content"><pre id="raw-req-content" style="font-size:11px; white-space:pre-wrap; word-break:break-all;"></pre></div>
+          </div>
+        </div>
+        <!-- Raw Response 탭 -->
+        <div class="tab-pane" id="tab-raw-res" style="display:none;">
+          <div class="pane-box">
+            <div class="pane-title">RAW RESPONSE</div>
+            <div class="pane-content"><pre id="raw-res-content" style="font-size:11px; white-space:pre-wrap; word-break:break-all;"></pre></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let allPackets = [];
+let currentFiltered = [];
+let currentTab = 'pretty';
+let viewingFile = null;       // 우측 패널에 표시 중인 파일
+let selectedFiles = new Set(); // 체크박스로 선택된 파일 (삭제용)
+
+// ── 패킷 목록 로드 ──────────────────────────────────────
+
+async function loadPackets() {
+  const res = await fetch('/api/packets');
+  allPackets = await res.json();
+  // 삭제된 파일이 selectedFiles에 남아 있으면 제거
+  const existingNames = new Set(allPackets.map(p => p.filename));
+  for (const f of selectedFiles) {
+    if (!existingNames.has(f)) selectedFiles.delete(f);
+  }
+  filterPackets();
+}
+
+function filterPackets() {
+  const q = document.getElementById('search').value.toLowerCase();
+  currentFiltered = q
+    ? allPackets.filter(p =>
+        (p.url || '').toLowerCase().includes(q) ||
+        (p.method || '').toLowerCase().includes(q) ||
+        String(p.status_code).includes(q)
+      )
+    : [...allPackets];
+  renderList(currentFiltered);
+}
+
+function renderList(packets) {
+  const body = document.getElementById('list-body');
+  document.getElementById('count').textContent = `${packets.length}개`;
+
+  body.innerHTML = packets.map(p => {
+    const sc = p.status_code;
+    const scClass = sc >= 500 ? 'status-5' : sc >= 400 ? 'status-4' : sc >= 300 ? 'status-3' : 'status-2';
+    const mClass  = `method-${p.method}`;
+    const path    = p.path || p.url || '';
+    const size    = p.body_size > 1024 ? (p.body_size/1024).toFixed(1)+'K' : p.body_size+'B';
+    const isChecked  = selectedFiles.has(p.filename) ? 'checked' : '';
+    const isViewing  = viewingFile === p.filename ? ' viewing' : '';
+    const isCheckedCls = selectedFiles.has(p.filename) ? ' checked' : '';
+    const fn = p.filename.replace(/'/g, "\\'");
+    return `<div class="packet-row${isViewing}${isCheckedCls}" id="row-${p.filename}" onclick="selectPacket('${fn}')">
+      <span class="chk-cell" onclick="event.stopPropagation()">
+        <input type="checkbox" ${isChecked} onchange="toggleCheck('${fn}', this)">
+      </span>
+      <span style="color:#666">${p.id}</span>
+      <span class="${mClass}">${p.method}</span>
+      <span class="${scClass}">${sc}</span>
+      <span title="${p.url}">${path}</span>
+      <span style="color:#666;text-align:right">${size}</span>
+    </div>`;
+  }).join('');
+
+  updateDeleteBtn();
+  updateHeaderCheckbox();
+}
+
+// ── 체크박스 / 삭제 ──────────────────────────────────────
+
+function toggleCheck(filename, el) {
+  if (el.checked) {
+    selectedFiles.add(filename);
+  } else {
+    selectedFiles.delete(filename);
+  }
+  const row = document.getElementById('row-' + filename);
+  if (row) row.classList.toggle('checked', el.checked);
+  updateDeleteBtn();
+  updateHeaderCheckbox();
+}
+
+function onHeaderCheckChange() {
+  const chkAll = document.getElementById('chk-all');
+  if (chkAll.checked) {
+    currentFiltered.forEach(p => selectedFiles.add(p.filename));
+  } else {
+    currentFiltered.forEach(p => selectedFiles.delete(p.filename));
+  }
+  renderList(currentFiltered);
+}
+
+function toggleSelectAll() {
+  const allChecked = currentFiltered.length > 0 &&
+    currentFiltered.every(p => selectedFiles.has(p.filename));
+  if (allChecked) {
+    currentFiltered.forEach(p => selectedFiles.delete(p.filename));
+  } else {
+    currentFiltered.forEach(p => selectedFiles.add(p.filename));
+  }
+  renderList(currentFiltered);
+}
+
+function updateHeaderCheckbox() {
+  const chkAll = document.getElementById('chk-all');
+  if (!chkAll) return;
+  const total = currentFiltered.length;
+  const checked = currentFiltered.filter(p => selectedFiles.has(p.filename)).length;
+  chkAll.checked = total > 0 && checked === total;
+  chkAll.indeterminate = checked > 0 && checked < total;
+}
+
+function updateDeleteBtn() {
+  const btn = document.getElementById('btn-delete');
+  const n = selectedFiles.size;
+  btn.textContent = n > 0 ? `삭제 (${n})` : '삭제';
+  btn.disabled = n === 0;
+}
+
+async function deleteSelected() {
+  if (selectedFiles.size === 0) return;
+  const filenames = [...selectedFiles];
+  const confirmMsg = `선택한 ${filenames.length}개 파일을 삭제하시겠습니까?`;
+  if (!confirm(confirmMsg)) return;
+
+  const res = await fetch('/api/packets', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filenames }),
+  });
+
+  if (res.ok) {
+    const result = await res.json();
+    selectedFiles.clear();
+    // 삭제된 파일이 현재 보고 있던 파일이면 상세 패널 초기화
+    if (viewingFile && result.deleted.includes(viewingFile)) {
+      viewingFile = null;
+      document.getElementById('empty-state').style.display = 'flex';
+      document.getElementById('detail-content').style.display = 'none';
+    }
+    await loadPackets();
+  }
+}
+
+// ── 패킷 상세 ───────────────────────────────────────────
+
+async function selectPacket(filename) {
+  viewingFile = filename;
+  document.querySelectorAll('.packet-row').forEach(r => r.classList.remove('viewing'));
+  const row = document.getElementById('row-' + filename);
+  if (row) row.classList.add('viewing');
+
+  const data = await fetch(`/api/packets/${filename}`).then(r => r.json());
+  document.getElementById('empty-state').style.display = 'none';
+  const dc = document.getElementById('detail-content');
+  dc.style.display = 'flex';
+
+  renderPretty(data);
+  renderRaw(data);
+}
+
+function renderPretty(data) {
+  const req = data.request || {};
+  const res = data.response || {};
+  const sc = res.status_code || 0;
+  const badgeClass = sc >= 500 ? 's5' : sc >= 400 ? 's4' : sc >= 300 ? 's3' : 's2';
+
+  // Request
+  document.getElementById('req-pretty').innerHTML = `
+    <div class="url-bar">${req.method} ${req.url || req.path}</div>
+    <table class="header-table">
+      ${Object.entries(req.headers||{}).map(([k,v]) =>
+        `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`
+      ).join('')}
+    </table>
+    ${req.body ? `<div class="body-raw">${esc(req.body)}</div>` : ''}
+    ${Object.keys(req.query||{}).length ? `
+      <div style="margin-top:10px; font-size:11px; color:#888;">Query Parameters</div>
+      <table class="header-table" style="margin-top:4px;">
+        ${Object.entries(req.query).map(([k,v]) =>
+          `<tr><td>${esc(k)}</td><td>${esc(typeof v === 'object' ? JSON.stringify(v,null,2) : v)}</td></tr>`
+        ).join('')}
+      </table>` : ''}
+  `;
+
+  // Response
+  const bodyStr = typeof res.body === 'object'
+    ? syntaxHighlight(JSON.stringify(res.body, null, 2))
+    : esc(res.body || '');
+
+  document.getElementById('res-pretty').innerHTML = `
+    <div style="margin-bottom:8px;">
+      <span class="status-badge ${badgeClass}">${sc} ${esc(res.status_text||'')}</span>
+      <span style="font-size:11px; color:#666; margin-left:8px;">${res.body_size} bytes</span>
+    </div>
+    <table class="header-table">
+      ${Object.entries(res.headers||{}).map(([k,v]) =>
+        `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`
+      ).join('')}
+    </table>
+    <div class="body-raw" style="margin-top:8px;"><code>${bodyStr}</code></div>
+  `;
+}
+
+function renderRaw(data) {
+  const req = data.request || {};
+  const res = data.response || {};
+
+  const reqLines = [`${req.method} ${req.path} HTTP/1.1`];
+  Object.entries(req.headers||{}).forEach(([k,v]) => reqLines.push(`${k}: ${v}`));
+  if (req.body) { reqLines.push(''); reqLines.push(req.body); }
+  document.getElementById('raw-req-content').textContent = reqLines.join('\n');
+
+  const resLines = [`HTTP/1.1 ${res.status_code} ${res.status_text||''}`];
+  Object.entries(res.headers||{}).forEach(([k,v]) => resLines.push(`${k}: ${v}`));
+  resLines.push('');
+  resLines.push(typeof res.body === 'object' ? JSON.stringify(res.body, null, 2) : (res.body||''));
+  document.getElementById('raw-res-content').textContent = resLines.join('\n');
+}
+
+// ── 탭 전환 ─────────────────────────────────────────────
+
+function switchTab(name) {
+  currentTab = name;
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    const names = ['pretty','raw-req','raw-res'];
+    t.classList.toggle('active', names[i] === name);
+  });
+  document.getElementById('tab-pretty').style.display   = name === 'pretty'  ? 'flex' : 'none';
+  document.getElementById('tab-raw-req').style.display  = name === 'raw-req' ? 'flex' : 'none';
+  document.getElementById('tab-raw-res').style.display  = name === 'raw-res' ? 'flex' : 'none';
+}
+
+// ── 유틸 ────────────────────────────────────────────────
+
+function esc(s) {
+  return String(s||'')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function syntaxHighlight(json) {
+  return esc(json).replace(
+    /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(\.\d+)?([eE][+-]?\d+)?)/g,
+    m => {
+      if (/^"/.test(m)) return /:$/.test(m)
+        ? `<span class="json-key">${m}</span>`
+        : `<span class="json-str">${m}</span>`;
+      if (/true|false/.test(m)) return `<span class="json-bool">${m}</span>`;
+      if (/null/.test(m))       return `<span class="json-null">${m}</span>`;
+      return `<span class="json-num">${m}</span>`;
+    }
+  );
+}
+
+// ── 초기 로드 ───────────────────────────────────────────
+loadPackets();
+setInterval(loadPackets, 5000);  // 5초마다 자동 갱신
+</script>
+</body>
+</html>
